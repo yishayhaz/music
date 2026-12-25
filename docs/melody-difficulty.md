@@ -9,6 +9,6 @@ Start with short excerpts that fit the 13 keys. Use the criteria below to order 
 
 ## Check the order with beginners
 
-The [app’s matcher](../app/page.tsx#L85-L96) checks only the latest manual pitches, in order and in the correct octave. It ignores timing. A correct ending can still match after a false start.
+The [app’s matcher](../apps/music/app/matching-prefix.ts) checks only the latest manual pitches, in order and in the correct octave. It ignores timing. A correct ending can still match after a false start.
 
 Give each beginner one playback with the same hint setting. For an excerpt of N notes, count a first-try success only if the first N key presses match the target. Rank higher success rates as easier. Compare familiar and unfamiliar tunes separately, and record how many replays beginners need after a miss.

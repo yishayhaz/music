@@ -1,7 +1,7 @@
 import { io } from "next/cache";
 import { Suspense } from "react";
-import type { Melody } from "@/components/piano";
-import melodies from "@/data/melodies.json";
+import type { Melody } from "@music/components/piano";
+import melodies from "@/public/melodies.json";
 import Practice from "./practice";
 
 async function RandomMelody() {

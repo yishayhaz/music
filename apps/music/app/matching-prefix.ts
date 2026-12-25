@@ -1,4 +1,4 @@
-import type { Melody, Note } from "@/components/piano";
+import type { Melody, Note } from "@music/components/piano";
 
 export function matchingPrefix(notes: Melody["notes"], recent: Note[]) {
   // Keep the longest ending that could be the start of a new attempt.

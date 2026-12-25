@@ -3,10 +3,10 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
-import Piano, { type Melody, type Note, type PianoHandle } from "@/components/piano";
+import Piano, { type Melody, type Note, type PianoHandle } from "@music/components/piano";
 import { matchingPrefix } from "./matching-prefix";
 
-const SheetMusic = dynamic(() => import("@/components/sheet-music"), {
+const SheetMusic = dynamic(() => import("@music/components/sheet-music"), {
   ssr: false,
   loading: () => <div className="h-[136px]" />,
 });

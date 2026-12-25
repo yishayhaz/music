@@ -2,8 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
-import Piano, { type Melody, type Note } from "@/components/piano";
-import melodies from "@/data/melodies.json";
+import Piano, { type Melody, type Note } from "@music/components/piano";
 import { matchingPrefix } from "../matching-prefix";
 
 const SheetMusic = dynamic(() => import("@/components/sheet-music"), {
@@ -12,12 +11,9 @@ const SheetMusic = dynamic(() => import("@/components/sheet-music"), {
 });
 
 const duration = 180;
-const rankedSheets = [...melodies].sort((a, b) => a.rank - b.rank).map((melody) => ({
-  ...melody,
-  notes: melody.notes as Melody["notes"],
-}));
+type Sheet = Melody & { title: string; rank: number; level: number };
 
-function shuffleSheets() {
+function shuffleSheets(rankedSheets: Sheet[]) {
   const sheets = [...rankedSheets];
   let levelStart = 0;
   for (let i = 1; i < sheets.length; i++) {
@@ -51,6 +47,30 @@ type Progress = {
 const initialProgress: Progress = { scores: [], times: [], tries: 1 };
 
 export default function Storm() {
+  const [rankedSheets, setRankedSheets] = useState<Sheet[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadSheets() {
+      try {
+        const response = await fetch("/melodies.json", { signal: controller.signal });
+        if (!response.ok) throw new Error(response.statusText);
+        const sheets: Sheet[] = await response.json();
+        setRankedSheets(sheets.sort((a, b) => a.rank - b.rank));
+      } catch {
+        if (!controller.signal.aborted) setRankedSheets([]);
+      }
+    }
+    void loadSheets();
+    return () => controller.abort();
+  }, []);
+
+  if (!rankedSheets) return <main role="status">Loading melodies…</main>;
+  if (!rankedSheets.length) return <main role="alert">Cannot load melodies. Reload the page to try again.</main>;
+  return <StormGame rankedSheets={rankedSheets} />;
+}
+
+function StormGame({ rankedSheets }: { rankedSheets: Sheet[] }) {
   const [sheets, setSheets] = useState(rankedSheets);
   const [deadline, setDeadline] = useState<number | null>(null);
   const [seconds, setSeconds] = useState(duration);
@@ -64,7 +84,7 @@ export default function Storm() {
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
   function start() {
-    setSheets(shuffleSheets());
+    setSheets(shuffleSheets(rankedSheets));
     setProgress(initialProgress);
     setSeconds(duration);
     setDeadline(Date.now() + duration * 1000);
