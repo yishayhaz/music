@@ -3,17 +3,46 @@
 import { useCallback, useRef, useState } from "react";
 import Piano, { type Melody, type Note, type PianoHandle } from "@music/components/piano";
 
+type Press = { note: Note; time: number };
+type Progress = { presses: Press[]; tries: number; startedAt: number | null };
+
+const initialProgress: Progress = { presses: [], tries: 1, startedAt: null };
+
+function timingAccuracy({ notes, bpm }: Melody, presses: Press[]) {
+  const gaps = notes.slice(0, -1);
+  if (!gaps.length) return 0;
+
+  const total = gaps.reduce((sum, [, beats], i) => {
+    const expected = beats * 60_000 / bpm;
+    const actual = presses[i + 1].time - presses[i].time;
+    return sum + Math.min(actual, expected) / Math.max(actual, expected);
+  }, 0);
+  return Math.round((total / gaps.length) * 100);
+}
+
 export default function Practice({ melody }: { melody: Melody & { title: string } }) {
   const piano = useRef<PianoHandle>(null);
   const [playing, setPlaying] = useState(false);
   const [showHints, setShowHints] = useState(true);
-  const [recentNotes, setRecentNotes] = useState<Note[]>([]);
-  const matched = recentNotes.length === melody.notes.length &&
-    recentNotes.every((note, index) => note === melody.notes[index][0]);
+  const [{ presses, tries, startedAt }, setProgress] = useState(initialProgress);
+  const matched = presses.length === melody.notes.length;
 
   const recordNote = useCallback((note: Note) => {
-    setRecentNotes((previous) => [...previous, note].slice(-melody.notes.length));
-  }, [melody.notes.length]);
+    const time = performance.now();
+    setProgress((current) => {
+      if (current.presses.length === melody.notes.length) return current;
+      const next = [...current.presses, { note, time }];
+      // A wrong note can also start the next try.
+      const start = next.findIndex((_, i) =>
+        next.slice(i).every((press, j) => press.note === melody.notes[j][0])
+      );
+      return {
+        presses: start === -1 ? [] : next.slice(start),
+        tries: start === 0 ? current.tries : current.tries + 1,
+        startedAt: current.startedAt ?? time,
+      };
+    });
+  }, [melody.notes]);
 
   function togglePlayback() {
     if (playing) {
@@ -65,6 +94,36 @@ export default function Practice({ melody }: { melody: Melody & { title: string 
           </svg>
         </button>
       </section>
+      {matched && startedAt !== null && (
+        <section className="flex w-full max-w-[38rem] flex-col items-center gap-4 text-center">
+          <div role="status" className="w-full">
+            <h2 className="mb-4 text-2xl font-semibold">Melody solved!</h2>
+            <dl className="grid grid-cols-3 divide-x divide-neutral-200 rounded-xl bg-neutral-50 py-5 [&>div]:flex [&>div]:flex-col [&>div]:justify-end [&>div]:px-2">
+              <div>
+                <dt className="text-sm text-neutral-600">Time to solve</dt>
+                <dd className="mt-1 text-3xl font-bold tabular-nums">
+                  {((presses[presses.length - 1].time - startedAt) / 1000).toFixed(1)}s
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm text-neutral-600">Timing accuracy</dt>
+                <dd className="mt-1 text-3xl font-bold tabular-nums">{timingAccuracy(melody, presses)}%</dd>
+              </div>
+              <div>
+                <dt className="text-sm text-neutral-600">Tries</dt>
+                <dd className="mt-1 text-3xl font-bold tabular-nums">{tries}</dd>
+              </div>
+            </dl>
+          </div>
+          <button
+            type="button"
+            className="cursor-pointer rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700"
+            onClick={() => setProgress(initialProgress)}
+          >
+            Play again
+          </button>
+        </section>
+      )}
     </main>
   );
 }
