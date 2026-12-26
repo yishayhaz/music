@@ -1,129 +1,172 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import Piano, { type Melody, type Note, type PianoHandle } from "@music/components/piano";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Piano, { type Note, type PianoHandle } from "@music/components/piano";
+import { grade, hardReplaySeconds, levels, recordPress, type Level, type Progress, type Tune } from "./game";
+import ScoreCurve from "./score-curve";
 
-type Press = { note: Note; time: number };
-type Progress = { presses: Press[]; tries: number; startedAt: number | null };
+const SheetMusic = dynamic(() => import("@music/components/sheet-music"), {
+  ssr: false,
+  loading: () => <div className="aspect-[608/136]" />,
+});
 
-const initialProgress: Progress = { presses: [], tries: 1, startedAt: null };
+type SavedScore = {
+  day: string;
+  streak: number;
+  level: Level;
+  points: number;
+  tries: number;
+  accuracy: number;
+  solveTimeMs: number;
+};
 
-function timingAccuracy({ notes, bpm }: Melody, presses: Press[]) {
-  const gaps = notes.slice(0, -1);
-  if (!gaps.length) return 0;
-
-  const total = gaps.reduce((sum, [, beats], i) => {
-    const expected = beats * 60_000 / bpm;
-    const actual = presses[i + 1].time - presses[i].time;
-    return sum + Math.min(actual, expected) / Math.max(actual, expected);
-  }, 0);
-  return Math.round((total / gaps.length) * 100);
+export function readScore(): SavedScore | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem("score") ?? "null");
+    if (!saved || typeof saved.day !== "string" || !levels.includes(saved.level)) return null;
+    if (![saved.points, saved.tries, saved.accuracy, saved.solveTimeMs].every(Number.isFinite)) return null;
+    return { ...saved, streak: Number.isInteger(saved.streak) && saved.streak > 0 ? saved.streak : 1 };
+  } catch {
+    return null;
+  }
 }
 
-export default function Practice({ melody }: { melody: Melody & { title: string } }) {
+function readBest(key: string) {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored === null ? null : Number(stored);
+  } catch {
+    return null;
+  }
+}
+
+type Props = {
+  date: string;
+  level: Level;
+  tune: Tune;
+  savedScore: SavedScore | null;
+};
+
+export default function Practice({ date, level, tune, savedScore }: Props) {
   const piano = useRef<PianoHandle>(null);
+  const [streak] = useState(() => {
+    const previous = savedScore ?? readScore();
+    if (!previous) return 1;
+    if (previous.day === date) return previous.streak;
+    const days = (Date.parse(date) - Date.parse(previous.day)) / 86_400_000;
+    return days === 1 ? previous.streak + 1 : 1;
+  });
+  const notes = useMemo(() => level === "Hard" ? tune.notes : tune.notes.slice(0, 8), [level, tune]);
+  const melody = { notes, bpm: tune.bpm };
+  const [progress, setProgress] = useState<Progress>({ presses: [], tries: 0, wrongNotes: 0 });
   const [playing, setPlaying] = useState(false);
-  const [showHints, setShowHints] = useState(true);
-  const [{ presses, tries, startedAt }, setProgress] = useState(initialProgress);
-  const matched = presses.length === melody.notes.length;
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [replayAt, setReplayAt] = useState(0);
+  const [now, setNow] = useState(0);
+  const { presses, tries } = progress;
+  const solved = presses.length === notes.length;
+  const end = solved ? presses[presses.length - 1].time : now;
+  const elapsed = startedAt === null ? 0 : end - startedAt;
+  const remaining = Math.max(0, (replayAt - now) / 1000);
+  const wait = Math.ceil(remaining);
+  const { score, accuracy } = grade(level, melody, progress, elapsed);
+  const result = savedScore ?? (solved ? { points: score, tries, accuracy, solveTimeMs: elapsed } : null);
+  const bestKey = `melodle:v2:${date}:${level}`;
+
+  useEffect(() => {
+    if (startedAt === null || solved) return;
+    const timer = window.setInterval(() => setNow(performance.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [startedAt, solved]);
+
+  useEffect(() => {
+    if (!solved) return;
+    try {
+      localStorage.setItem("score", JSON.stringify({
+        day: date,
+        streak,
+        level,
+        points: score,
+        tries,
+        accuracy,
+        solveTimeMs: Math.round(elapsed),
+      }));
+      if (score > (readBest(bestKey) ?? -1)) localStorage.setItem(bestKey, String(score));
+    } catch {
+      // The result is still available when the browser blocks storage.
+    }
+  }, [accuracy, bestKey, date, elapsed, level, score, solved, streak, tries]);
 
   const recordNote = useCallback((note: Note) => {
-    const time = performance.now();
-    setProgress((current) => {
-      if (current.presses.length === melody.notes.length) return current;
-      const next = [...current.presses, { note, time }];
-      // A wrong note can also start the next try.
-      const start = next.findIndex((_, i) =>
-        next.slice(i).every((press, j) => press.note === melody.notes[j][0])
-      );
-      return {
-        presses: start === -1 ? [] : next.slice(start),
-        tries: start === 0 ? current.tries : current.tries + 1,
-        startedAt: current.startedAt ?? time,
-      };
-    });
-  }, [melody.notes]);
+    if (playing || startedAt === null || solved) return;
+    const press = { note, time: performance.now() };
+    setProgress((current) => recordPress(current, press, notes));
+  }, [notes, playing, solved, startedAt]);
 
-  function togglePlayback() {
-    if (playing) {
-      piano.current?.stopMelody();
-      setPlaying(false);
-      return;
-    }
+  function listen() {
+    if (playing || wait || !piano.current) return;
     setPlaying(true);
-    piano.current?.playMelody(melody, () => setPlaying(false));
+    piano.current.playMelody(melody, () => {
+      const time = performance.now();
+      setStartedAt((start) => start ?? time);
+      setNow(time);
+      if (level === "Hard") setReplayAt(time + hardReplaySeconds * 1000);
+      setPlaying(false);
+      setActiveIndex(null);
+    }, setActiveIndex);
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-white p-4 text-neutral-900">
-      <Piano ref={piano} showHints={showHints} onNotePlayed={recordNote} />
-      <section aria-label="Melody" className="flex w-full max-w-[38rem] items-center gap-2">
-        <button
-          type="button"
-          aria-pressed={playing}
-          data-matched={matched}
-          className="flex min-h-11 flex-1 cursor-pointer items-center gap-3 rounded-lg border border-neutral-200 px-4 py-2.5 text-left text-sm hover:bg-neutral-100 aria-pressed:border-neutral-900 aria-pressed:bg-neutral-900 aria-pressed:text-white data-[matched=true]:ring-2 data-[matched=true]:ring-emerald-500"
-          onClick={togglePlayback}
-        >
-          <span aria-hidden="true" className="w-3 text-xs">{playing ? "■" : "▶"}</span>
-          <span className="sr-only">{playing ? "Stop" : "Play"}</span>
-          {melody.title}
-          {matched && <span className="ml-auto font-bold text-emerald-600">✓</span>}
-        </button>
-        <button
-          type="button"
-          aria-label="Piano hints"
-          aria-pressed={showHints}
-          title={showHints ? "Hide piano hints" : "Show piano hints"}
-          className="grid size-11 cursor-pointer place-items-center rounded-lg border border-neutral-200 hover:bg-neutral-100"
-          onClick={() => setShowHints((visible) => !visible)}
-        >
-          <svg
-            aria-hidden="true"
-            className="size-5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-            <circle cx="12" cy="12" r="3" />
-            {!showHints && <path d="M3 3l18 18" />}
-          </svg>
-        </button>
-      </section>
-      {matched && startedAt !== null && (
-        <section className="flex w-full max-w-[38rem] flex-col items-center gap-4 text-center">
-          <div role="status" className="w-full">
-            <h2 className="mb-4 text-2xl font-semibold">Melody solved!</h2>
-            <dl className="grid grid-cols-3 divide-x divide-neutral-200 rounded-xl bg-neutral-50 py-5 [&>div]:flex [&>div]:flex-col [&>div]:justify-end [&>div]:px-2">
-              <div>
-                <dt className="text-sm text-neutral-600">Time to solve</dt>
-                <dd className="mt-1 text-3xl font-bold tabular-nums">
-                  {((presses[presses.length - 1].time - startedAt) / 1000).toFixed(1)}s
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-neutral-600">Timing accuracy</dt>
-                <dd className="mt-1 text-3xl font-bold tabular-nums">{timingAccuracy(melody, presses)}%</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-neutral-600">Tries</dt>
-                <dd className="mt-1 text-3xl font-bold tabular-nums">{tries}</dd>
-              </div>
+    <section aria-label="Daily melody">
+      <div className="instrument">
+        <div className="grille" aria-hidden="true"><span /></div>
+        {result ? (
+          <div className="result" role="status">
+            <h2>{tune.title}</h2>
+            <strong>{result.points.toLocaleString("en-US")} points</strong>
+            <ScoreCurve score={result.points} />
+            <dl>
+              <div><dt>Tries</dt><dd>{result.tries}</dd></div>
+              <div><dt>Timing accuracy</dt><dd>{result.accuracy}%</dd></div>
+              <div><dt>Solve time</dt><dd>{(result.solveTimeMs / 1000).toFixed(1)}s</dd></div>
             </dl>
+            <p>{streak}-day streak</p>
           </div>
-          <button
-            type="button"
-            className="cursor-pointer rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700"
-            onClick={() => setProgress(initialProgress)}
-          >
-            Play again
-          </button>
-        </section>
-      )}
-    </main>
+        ) : (
+          <>
+            <div className="controls">
+              <button
+                className="listen"
+                disabled={playing || wait > 0}
+                style={wait ? { backgroundSize: `${100 * (1 - remaining / hardReplaySeconds)}% 100%` } : undefined}
+                onClick={listen}
+              >
+                {playing ? (
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                    <path d="M3 10v4m6-10v16m6-13v10m6-7v4" />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M6 4.4a2 2 0 0 1 3-1.7l13 7.6a2 2 0 0 1 0 3.4L9 21.3a2 2 0 0 1-3-1.7z" />
+                  </svg>
+                )}
+                {playing ? "Playing" : wait ? `Replay ${wait}s` : startedAt === null ? "Listen" : "Replay"}
+              </button>
+            </div>
+            <div className="keyboard">
+              <Piano ref={piano} showHints={level === "Easy" || !playing} onNotePlayed={recordNote} />
+            </div>
+            {level === "Easy" && (
+              <div className="sheet">
+                <SheetMusic notes={notes} activeIndex={activeIndex} correctCount={playing ? 0 : presses.length} />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
