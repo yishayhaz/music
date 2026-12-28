@@ -72,6 +72,7 @@ export default function Practice({ date, level, tune, savedScore }: Props) {
   const elapsed = startedAt === null ? 0 : end - startedAt;
   const remaining = Math.max(0, (replayAt - now) / 1000);
   const wait = Math.ceil(remaining);
+  const listenDisabled = (playing && level === "Hard") || wait > 0;
   const { score, accuracy } = grade(level, melody, progress, elapsed);
   const result = savedScore ?? (solved ? { points: score, tries, accuracy, solveTimeMs: elapsed } : null);
   const bestKey = `melodle:v2:${date}:${level}`;
@@ -107,7 +108,13 @@ export default function Practice({ date, level, tune, savedScore }: Props) {
   }, [notes, playing, solved, startedAt]);
 
   function listen() {
-    if (playing || wait || !piano.current) return;
+    if (listenDisabled || !piano.current) return;
+    if (playing) {
+      piano.current.stopMelody();
+      setPlaying(false);
+      setActiveIndex(null);
+      return;
+    }
     setPlaying(true);
     piano.current.playMelody(melody, () => {
       const time = performance.now();
@@ -140,20 +147,24 @@ export default function Practice({ date, level, tune, savedScore }: Props) {
             <div className="controls">
               <button
                 className="listen"
-                disabled={playing || wait > 0}
+                disabled={listenDisabled}
                 style={wait ? { backgroundSize: `${100 * (1 - remaining / hardReplaySeconds)}% 100%` } : undefined}
                 onClick={listen}
               >
-                {playing ? (
+                {playing && level === "Hard" ? (
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
                     <path d="M3 10v4m6-10v16m6-13v10m6-7v4" />
+                  </svg>
+                ) : playing ? (
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
                   </svg>
                 ) : (
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M6 4.4a2 2 0 0 1 3-1.7l13 7.6a2 2 0 0 1 0 3.4L9 21.3a2 2 0 0 1-3-1.7z" />
                   </svg>
                 )}
-                {playing ? "Playing" : wait ? `Replay ${wait}s` : startedAt === null ? "Listen" : "Replay"}
+                {playing ? (level === "Hard" ? "Playing" : "Stop") : wait ? `Replay ${wait}s` : startedAt === null ? "Listen" : "Replay"}
               </button>
             </div>
             <div className="keyboard">
