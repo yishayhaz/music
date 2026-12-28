@@ -5,8 +5,10 @@ export const levels = ["Easy", "Medium", "Hard"] as const;
 export const hardReplaySeconds = 30;
 export type Level = (typeof levels)[number];
 export const startingPoints: Record<Level, number> = { Easy: 3_000, Medium: 4_000, Hard: 5_000 };
-export const wrongNoteLimit = 20;
-export const scoreHalfLifeSeconds = 45;
+const minimumScore = 100;
+const wrongNoteScale = 10;
+const timingErrorScale = 50;
+const extraTimeScaleMs = 45_000;
 const reactionMs = 500;
 const timingToleranceMs = 25;
 export type Tune = Melody & { title: string };
@@ -55,11 +57,16 @@ export function recordPress(progress: Progress, press: Press, notes: Melody["not
   };
 }
 
+function applyPenalty(points: number, units: number) {
+  // Each additional unit costs less. Nine units exhaust the points above the minimum.
+  const remaining = Math.max(0, 1 - Math.log10(1 + units));
+  return minimumScore + Math.round((points - minimumScore) * remaining);
+}
+
 export function grade(level: Level, { notes, bpm }: Melody, { presses, wrongNotes }: Progress, elapsed: number) {
   const start = startingPoints[level];
-  const minimumScore = 100;
-  const wrongPenalty = Math.min(start - minimumScore, wrongNotes * start / wrongNoteLimit);
-  const afterTries = start - wrongPenalty;
+  const afterTries = applyPenalty(start, wrongNotes / wrongNoteScale);
+  const wrongPenalty = start - afterTries;
   if (presses.length !== notes.length) {
     return { score: afterTries, accuracy: null, wrongPenalty, timingPenalty: 0, timePenalty: 0 };
   }
@@ -73,13 +80,13 @@ export function grade(level: Level, { notes, bpm }: Melody, { presses, wrongNote
     return sum + deviation / Math.max(actual, expected);
   }, 0) / gaps.length;
   const accuracy = 100 - Math.ceil(error * 100);
-  const timingPenalty = Math.min(afterTries - minimumScore, Math.round(afterTries * (100 - accuracy) / 100));
-  const afterTiming = afterTries - timingPenalty;
+  const afterTiming = applyPenalty(afterTries, (100 - accuracy) / timingErrorScale);
+  const timingPenalty = afterTries - afterTiming;
 
   // Rushing the phrase cannot cancel a late start.
   const played = presses[presses.length - 1].time - presses[0].time;
   const extraMs = Math.max(0, elapsed - Math.min(played, duration) - reactionMs);
-  const score = Math.max(minimumScore, Math.floor(afterTiming * 2 ** (-extraMs / (scoreHalfLifeSeconds * 1000))));
+  const score = applyPenalty(afterTiming, extraMs / extraTimeScaleMs);
   const timePenalty = afterTiming - score;
   return { score, accuracy, wrongPenalty, timingPenalty, timePenalty };
 }
