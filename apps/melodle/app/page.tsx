@@ -72,7 +72,7 @@ export default function Melodle() {
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
             {levels.map((option, i) => (
               <rect key={option} x={1 + 5 * i} y={10 - 4 * i} width="3.5" height={5 + 4 * i}
-                rx="1" fill={i <= levels.indexOf(level) ? "#ee5727" : "#d7d6cd"} />
+                rx="1" fill={i <= levels.indexOf(level) ? "#ee5727" : "var(--divider)"} />
             ))}
           </svg>
           <select
